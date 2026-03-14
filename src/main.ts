@@ -36,23 +36,189 @@ export class ShapeDetector {
     this.ctx = canvas.getContext("2d")!;
   }
 
-  /**
-   * MAIN ALGORITHM TO IMPLEMENT
-   * Method for detecting shapes in an image
-   * @param imageData - ImageData from canvas
-   * @returns Promise<DetectionResult> - Detection results
-   *
-   * TODO: Implement shape detection algorithm here
-   */
   async detectShapes(imageData: ImageData): Promise<DetectionResult> {
     const startTime = performance.now();
 
-    // TODO: Implement shape detection algorithm
+    // Basic pipeline:
+    // 1) Convert to grayscale and binary mask (foreground vs background)
+    // 2) Run connected-component labeling to find distinct blobs
+    // 3) For each blob compute area, bounding box, center and simple shape descriptors
+    // 4) Classify each blob into circle/triangle/rectangle/pentagon/star
+
+    const { width, height, data } = imageData;
+
+    // Step 1: grayscale + threshold to binary mask
+    const binary = new Uint8Array(width * height);
+    const threshold = 200; // works well for high-contrast synthetic shapes
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        binary[y * width + x] = gray < threshold ? 1 : 0;
+      }
+    }
+
+    // Step 2: connected components (4‑connected)
+    const labels = new Int32Array(width * height).fill(0);
+    const blobs: {
+      id: number;
+      pixels: Point[];
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+    }[] = [];
+    let currentLabel = 0;
+
+    const stack: Point[] = [];
+
+    const inBounds = (x: number, y: number) =>
+      x >= 0 && y >= 0 && x < width && y < height;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        if (binary[idx] === 0 || labels[idx] !== 0) continue;
+
+        currentLabel++;
+        const blobPixels: Point[] = [];
+        let minX = x;
+        let maxX = x;
+        let minY = y;
+        let maxY = y;
+
+        stack.length = 0;
+        stack.push({ x, y });
+        labels[idx] = currentLabel;
+
+        while (stack.length > 0) {
+          const { x: sx, y: sy } = stack.pop() as Point;
+          blobPixels.push({ x: sx, y: sy });
+          if (sx < minX) minX = sx;
+          if (sx > maxX) maxX = sx;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
+
+          const neighbors = [
+            { x: sx + 1, y: sy },
+            { x: sx - 1, y: sy },
+            { x: sx, y: sy + 1 },
+            { x: sx, y: sy - 1 },
+          ];
+
+          for (const n of neighbors) {
+            if (!inBounds(n.x, n.y)) continue;
+            const nIdx = n.y * width + n.x;
+            if (binary[nIdx] === 0 || labels[nIdx] !== 0) continue;
+            labels[nIdx] = currentLabel;
+            stack.push(n);
+          }
+        }
+
+        // Skip very small blobs (noise)
+        if (blobPixels.length < 30) continue;
+
+        blobs.push({
+          id: currentLabel,
+          pixels: blobPixels,
+          minX,
+          minY,
+          maxX,
+          maxY,
+        });
+      }
+    }
+
+    // Step 3 + 4: compute metrics and classify blobs
     const shapes: DetectedShape[] = [];
 
-    // Placeholder implementation
-    console.log("Shape detection not implemented yet");
-    console.log("Image dimensions:", imageData.width, "x", imageData.height);
+    for (const blob of blobs) {
+      const area = blob.pixels.length;
+
+      // bounding box
+      const boxX = blob.minX;
+      const boxY = blob.minY;
+      const boxW = blob.maxX - blob.minX + 1;
+      const boxH = blob.maxY - blob.minY + 1;
+
+      // center (mean of pixel coordinates)
+      let sumX = 0;
+      let sumY = 0;
+      for (const p of blob.pixels) {
+        sumX += p.x;
+        sumY += p.y;
+      }
+      const center: Point = {
+        x: sumX / area,
+        y: sumY / area,
+      };
+
+      // estimate perimeter via border pixels
+      let perimeter = 0;
+      for (const p of blob.pixels) {
+        const neighbors = [
+          { x: p.x + 1, y: p.y },
+          { x: p.x - 1, y: p.y },
+          { x: p.x, y: p.y + 1 },
+          { x: p.x, y: p.y - 1 },
+        ];
+        for (const n of neighbors) {
+          if (!inBounds(n.x, n.y) || binary[n.y * width + n.x] === 0) {
+            perimeter++;
+            break;
+          }
+        }
+      }
+
+      // circularity: 4πA / P² -> close to 1 for perfect circle
+      const circularity =
+        perimeter > 0 ? (4 * Math.PI * area) / (perimeter * perimeter) : 0;
+
+      // how full is the bounding box
+      const boxArea = boxW * boxH;
+      const fillRatio = boxArea > 0 ? area / boxArea : 0;
+      const aspectRatio = boxW > boxH ? boxW / boxH : boxH / boxW;
+
+      // rough classification based on these descriptors
+      let type: DetectedShape["type"] = "rectangle";
+      let confidence = 0.6;
+
+      if (circularity > 0.75 && aspectRatio > 0.8) {
+        type = "circle";
+        confidence = Math.min(0.95, circularity);
+      } else if (fillRatio < 0.5 && circularity < 0.5) {
+        type = "star";
+        confidence = 0.75;
+      } else {
+        // polygon‑like shapes: distinguish triangle/rectangle/pentagon by fill and aspect
+        if (fillRatio < 0.7) {
+          type = "triangle";
+          confidence = 0.7;
+        } else if (fillRatio >= 0.85 && aspectRatio > 0.8) {
+          type = "rectangle";
+          confidence = 0.85;
+        } else {
+          type = "pentagon";
+          confidence = 0.7;
+        }
+      }
+
+      shapes.push({
+        type,
+        confidence,
+        boundingBox: {
+          x: boxX,
+          y: boxY,
+          width: boxW,
+          height: boxH,
+        },
+        center,
+        area,
+      });
+    }
 
     const processingTime = performance.now() - startTime;
 
