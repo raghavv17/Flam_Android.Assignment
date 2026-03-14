@@ -1,8 +1,9 @@
-# Shape Detection Challenge
+# Shape Detection Challenge – Solution (by raghavv17)
 
 ## Overview
 
-This challenge tests your ability to implement shape detection algorithms that can identify and classify the  geometric shapes in images:
+This repository contains my solution to a shape detection challenge.
+The goal is to implement shape detection algorithms that can identify and classify the geometric shapes in images using TypeScript and browser‑native APIs.
 
 ## Setup Instructions
 
@@ -16,10 +17,26 @@ This challenge tests your ability to implement shape detection algorithms that c
 ```bash
 # Install dependencies
 npm install
+```
 
-# Start development server
+### Running the app
+
+```bash
+# Start development server (Vite)
 npm run dev
 ```
+
+Then open the URL printed in the terminal, typically:
+
+```text
+http://localhost:5173/
+```
+
+In the browser UI you can:
+
+- Upload your own image for detection.
+- Use the built‑in test images.
+- Run evaluation on selected test images and see detailed metrics.
 
 ### Project Structure
 
@@ -50,8 +67,12 @@ Implement the `detectShapes()` method in the `ShapeDetector` class located in `s
 ```typescript
 // File: src/main.ts
 async detectShapes(imageData: ImageData): Promise<DetectionResult> {
-  // TODO: Implement your shape detection algorithm here
-  // This is where you write your code
+  // Implementation summary:
+  // 1) Convert the image to grayscale and threshold it to a binary mask.
+  // 2) Run connected-component labeling to find separate blobs.
+  // 3) For each blob, compute area, bounding box, center and basic shape descriptors.
+  // 4) Use circularity, fill ratio and aspect ratio heuristics to classify
+  //    the blob as a circle, triangle, rectangle, pentagon or star.
 }
 ```
 
@@ -123,6 +144,11 @@ Your implementation will be assessed on:
 3. Test with the provided test images
 4. Verify detection accuracy and confidence scores
 5. Check processing time performance
+
+Additional evaluation UI:
+
+- Right‑click test images to select them for evaluation.
+- Click **“Run Selected Evaluation”** to compute precision/recall, IoU, center accuracy, area accuracy and performance metrics against the ground truth.
 
 ## Submission Guidelines
 
